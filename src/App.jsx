@@ -69,7 +69,7 @@ const fechaHoraAR = (v) => { if (!v) return ''; const d = new Date(v); return is
 const CAPACIDAD_MAXIMA = 525;
 const CAPACIDAD_DEFINITIVA = 525; // número definitivo de butacas (decisión del 19/11/2026)
 const CUPO_BASE_DEFECTO = 4;
-const VERSION_APP = 'v42 · 27/11/2026'; // cambiarla en cada entrega para saber qué versión está publicada
+const VERSION_APP = 'v43 · 30/11/2026'; // cambiarla en cada entrega para saber qué versión está publicada
 const MSG_FALTA_COL_BUTACA = 'Falta crear la columna "ocupa_butaca" en la tabla docentes (Supabase). Ejecutá el SQL que te pasaron y volvé a intentar.';
 const esErrorColumnaButaca = (err) => /ocupa_butaca/i.test(err?.message || '') || err?.code === 'PGRST204' || err?.code === '42703';
 const aNumeroONulo = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
@@ -216,6 +216,10 @@ const plazasFamiliaresDe = (egr, { config, invitados, solicitudes }) => {
 
 // ---------- Historial de cambios (se muestra con el botón "📋 Novedades"). Agregar arriba en cada entrega. ----------
 const NOVEDADES = [
+  { v: 'v43', fecha: '30/11/2026', items: [
+    'Portal: un egresado con la carga habilitada por la escuela (🔓 Habilitar carga) ahora también puede pedir butacas extra hasta su fecha límite, con las mismas reglas de siempre (una sola vez, primero sus invitados, celular y motivo). Para el resto, con la carga cerrada, sigue el candado.'] },
+  { v: 'v42', fecha: '27/11/2026', items: [
+    'Puerta: las cuentas de Puerta ya no ven el campo "Lector de códigos / código manual" (se usa la Búsqueda manual). Administración y coordinación lo siguen viendo.'] },
   { v: 'v41', fecha: '26/11/2026', items: [
     'Portal: un invitado con movilidad reducida va siempre en el grupo familiar, así la familia entra junta. Al tildar ♿ se marca solo "Ingresa en grupo" y no se puede destildar.',
     'Si una familia ya tenía a alguien con movilidad reducida como individual, el portal le avisa que toque "Editar" y "Guardar" para pasarlo al grupo y volver a bajar el pase del grupo.'] },
@@ -1168,7 +1172,7 @@ function PortalPrincipalDNI({ vipPortalActivo, whatsappActivo, videoActivo, conf
   // Paso 1: al apretar "Solicitar" se muestra el aviso (las plazas no están garantizadas)
   const pedirSolicitudExtra = (e) => {
     e.preventDefault();
-    if ((config.estado_etapa || 'abierta') !== 'abierta') {
+    if (!extraHabilitada) {
       errorPortal('Solicitud extra', 'El plazo para pedir butacas extra terminó: la carga cerró.');
       return;
     }
@@ -1245,6 +1249,8 @@ function PortalPrincipalDNI({ vipPortalActivo, whatsappActivo, videoActivo, conf
   // Las butacas extra son para quien necesita más lugares que su cupo: primero tiene que completar y guardar su cupo
   const cupoBaseEgr = tipoUsuario === 'egresado' && datosPersona ? cupoDe(datosPersona, config) : 0;
   const faltanParaExtra = Math.max(0, cupoBaseEgr - misInvitadosGuardados.length);
+  // v43: con la carga cerrada, el egresado habilitado por la escuela también puede pedir butacas extra (hasta su fecha)
+  const extraHabilitada = etapaCarga === 'abierta' || (tipoUsuario === 'egresado' && !!datosPersona && habilitadoIndividual(datosPersona));
   // Lugares vacíos (por ejemplo, butacas extra aprobadas): se completan directo, sin apretar "Editar".
   // "Editar" queda solo para cambiar a los invitados ya guardados.
   const filaAbierta = (fila) => editando || (cargaHabilitada && !fila.guardado);
@@ -1538,9 +1544,9 @@ function PortalPrincipalDNI({ vipPortalActivo, whatsappActivo, videoActivo, conf
                         {est !== 'aprobada' && <p className="opacity-80">Solo se puede enviar una solicitud por egresado.</p>}
                       </div>
                     );
-                  })() : etapaCarga === 'abierta' && faltanParaExtra > 0 ? (
+                  })() : extraHabilitada && faltanParaExtra > 0 ? (
                     <p className="text-sm font-bold text-indigo-900 bg-indigo-50 border-2 border-indigo-300 rounded-lg px-3 py-2">ℹ️ Para pedir butacas extra, primero cargá y guardá tus {cupoBaseEgr} invitados (te {faltanParaExtra === 1 ? 'falta 1' : `faltan ${faltanParaExtra}`}). Las butacas extra son para quien necesita más de {cupoBaseEgr} lugares.</p>
-                  ) : etapaCarga !== 'abierta' ? (
+                  ) : !extraHabilitada ? (
                     <p className="text-sm font-bold text-slate-700 bg-slate-100 border border-slate-300 rounded-lg px-3 py-2">🔒 El plazo para pedir butacas extra terminó: la carga cerró. Ya no se reciben solicitudes.</p>
                   ) : (
                     <>
