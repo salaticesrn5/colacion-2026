@@ -69,7 +69,7 @@ const fechaHoraAR = (v) => { if (!v) return ''; const d = new Date(v); return is
 const CAPACIDAD_MAXIMA = 525;
 const CAPACIDAD_DEFINITIVA = 525; // número definitivo de butacas (decisión del 19/11/2026)
 const CUPO_BASE_DEFECTO = 4;
-const VERSION_APP = 'v45 · 03/12/2026'; // cambiarla en cada entrega para saber qué versión está publicada
+const VERSION_APP = 'v46 · 03/12/2026'; // cambiarla en cada entrega para saber qué versión está publicada
 const MSG_FALTA_COL_BUTACA = 'Falta crear la columna "ocupa_butaca" en la tabla docentes (Supabase). Ejecutá el SQL que te pasaron y volvé a intentar.';
 const esErrorColumnaButaca = (err) => /ocupa_butaca/i.test(err?.message || '') || err?.code === 'PGRST204' || err?.code === '42703';
 const aNumeroONulo = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
@@ -216,6 +216,8 @@ const plazasFamiliaresDe = (egr, { config, invitados, solicitudes }) => {
 
 // ---------- Historial de cambios (se muestra con el botón "📋 Novedades"). Agregar arriba en cada entrega. ----------
 const NOVEDADES = [
+  { v: 'v46', fecha: '03/12/2026', items: [
+    'Puerta, QR del grupo familiar: la tarjeta dice primero quién pasa ahora ("✓ PUEDE PASAR" con el nombre, o "✓ PUEDEN PASAR 2 / LOS 3") y separa la lista en "Entra(n) ahora", "Ya habían entrado" y "Falta(n) llegar". Se sacó el "INGRESAN 1 DE 3", que se prestaba a confusión.'] },
   { v: 'v45', fecha: '03/12/2026', items: [
     'Resumen Papel: en las listas por curso se sacó la columna "Mov. reducida" (esas familias ya figuran aparte, con los VIP, y en la fila del egresado se avisa que entran por abajo). El texto "Cupo #" ahora sale en negro.'] },
   { v: 'v44', fecha: '02/12/2026', items: [
@@ -2719,14 +2721,21 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
     const ubicMov = conMovilidad > 0 ? ubicacionPara({ tipo: 'invitado', egr: f, movilidad: true }, configRef.current) : '';
     const ubicGrupo = ubicacionPara({ tipo: 'invitado', egr: f }, configRef.current);
     const acc = acceso ? { ...acceso, ubicacion: [ubicGrupo, ubicMov && ubicMov !== ubicGrupo ? `♿ ${ubicMov}` : ''].filter(Boolean).join(' · ') } : acceso;
+    const conMov = (g) => ({ nombre: g.nombre_completo, movilidad: g.movilidad_reducida === true });
+    const ahora = grupales.filter((g) => nuevos.includes(g.id));
+    const antes = grupales.filter((g) => g.asistio);
     if (nuevos.length > 0) {
       const parcial = nuevos.length < grupales.length;
-      const textoQuedan = quedan.length ? ` · Falta(n) llegar: ${quedan.map((g) => g.nombre_completo).join(', ')} (entran con el mismo QR)` : '';
-      setRes({ tipo: parcial ? 'warning' : 'success', titulo: parcial ? `✓ INGRESAN ${nuevos.length} DE ${grupales.length}` : `✓ INGRESO GRUPO FAMILIAR (${nuevos.length})`, nombre: nombreGrupo, detalle: `${textoCurso(f)}${textoQuedan}`, acceso: acc, lista, movilidad: conMovilidad > 0 });
-      avisar(`✓ INGRESO PERMITIDO: ${nombreGrupo} (${nuevos.length} persona/s)`, parcial ? 'warning' : undefined);
-      logPuerta('INGRESO_GRUPAL', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}): ${grupales.filter((g) => nuevos.includes(g.id)).map((g) => g.nombre_completo).join(', ')}${quedan.length ? ` · todavía no llegaron: ${quedan.map((g) => g.nombre_completo).join(', ')}` : ''}`, { tipo: 'grupo', curso: f.division, personas: nuevos.length });
+      const uno = ahora.length === 1;
+      const secciones = [{ titulo: uno ? 'ENTRA AHORA' : 'ENTRAN AHORA', items: ahora.map(conMov), fuerte: true }];
+      if (antes.length) secciones.push({ titulo: 'YA HABÍAN ENTRADO', items: antes.map(conMov) });
+      if (quedan.length) secciones.push({ titulo: quedan.length === 1 ? 'FALTA LLEGAR (entra después con este mismo QR)' : 'FALTAN LLEGAR (entran después con este mismo QR)', items: quedan.map(conMov), pendiente: true });
+      const titulo = uno ? '✓ PUEDE PASAR' : (!parcial ? `✓ PUEDEN PASAR LOS ${ahora.length}` : `✓ PUEDEN PASAR ${ahora.length}`);
+      setRes({ tipo: parcial ? 'warning' : 'success', titulo, nombre: uno ? ahora[0].nombre_completo : nombreGrupo, detalle: uno ? `${nombreGrupo} · ${textoCurso(f)}` : textoCurso(f), acceso: acc, lista, secciones, movilidad: conMovilidad > 0 });
+      avisar(`✓ INGRESO PERMITIDO: ${uno ? `${ahora[0].nombre_completo} (${nombreGrupo})` : `${nombreGrupo} (${ahora.length} personas)`}`, parcial ? 'warning' : undefined);
+      logPuerta('INGRESO_GRUPAL', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}): ${ahora.map((g) => g.nombre_completo).join(', ')}${quedan.length ? ` · todavía no llegaron: ${quedan.map((g) => g.nombre_completo).join(', ')}` : ''}`, { tipo: 'grupo', curso: f.division, personas: nuevos.length });
     } else {
-      setRes({ tipo: 'error', titulo: '¡ALERTA DUPLICADO! EL GRUPO YA INGRESÓ', nombre: nombreGrupo, detalle: `Los ${grupales.length} integrantes ya figuraban como presentes.`, acceso: acc, lista });
+      setRes({ tipo: 'error', titulo: '¡ALERTA DUPLICADO! EL GRUPO YA INGRESÓ', nombre: nombreGrupo, detalle: `Los ${grupales.length} integrantes ya figuraban como presentes.`, acceso: acc, lista, secciones: [{ titulo: 'YA HABÍAN ENTRADO TODOS', items: grupales.map((g) => ({ nombre: g.nombre_completo, movilidad: g.movilidad_reducida === true })) }] });
       avisar(`⚠️ ¡ALERTA DUPLICADO! ${nombreGrupo} ya ingresó.`, 'error');
       logPuerta('DUPLICADO', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}) ya había ingresado`, { tipo: 'grupo', curso: f.division });
     }
@@ -3104,7 +3113,20 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
             {resultadoIngreso.acceso?.ubicacion && (
               <p className="px-3 py-1.5 rounded-xl bg-white border-2 text-sm font-black text-center text-slate-800" style={{ borderColor: resultadoIngreso.acceso.color }}>🪑 {resultadoIngreso.acceso.ubicacion}</p>
             )}
-            {resultadoIngreso.lista && (
+            {resultadoIngreso.secciones ? (
+              <div className="space-y-2">
+                {resultadoIngreso.secciones.map((sec, si) => (
+                  <div key={si} className={`rounded-lg p-2 ${sec.fuerte ? 'bg-white border-2 border-current' : 'bg-white/60'}`}>
+                    <p className={`text-[11px] font-black uppercase tracking-wider ${sec.fuerte ? '' : 'opacity-70'}`}>{sec.titulo}</p>
+                    <ul className="mt-0.5 space-y-0.5">
+                      {sec.items.map((p, i) => (
+                        <li key={i} className={`${sec.fuerte ? 'text-base font-black' : 'text-sm font-semibold opacity-70'}`}>• {p.nombre}{p.movilidad ? ' ♿' : ''}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            ) : resultadoIngreso.lista && (
               <ul className="text-sm space-y-0.5 bg-white/70 rounded-lg p-2">
                 {resultadoIngreso.lista.map((p, i) => (
                   <li key={i} className={`font-semibold ${p.nuevo === false ? 'opacity-50' : ''}`}>• {p.nombre}{p.movilidad ? ' ♿' : ''}{p.pendiente ? ' (todavía no llegó)' : p.nuevo === false ? ' (ya había ingresado)' : ''}</li>
