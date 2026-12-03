@@ -69,7 +69,7 @@ const fechaHoraAR = (v) => { if (!v) return ''; const d = new Date(v); return is
 const CAPACIDAD_MAXIMA = 525;
 const CAPACIDAD_DEFINITIVA = 525; // número definitivo de butacas (decisión del 19/11/2026)
 const CUPO_BASE_DEFECTO = 4;
-const VERSION_APP = 'v43 · 30/11/2026'; // cambiarla en cada entrega para saber qué versión está publicada
+const VERSION_APP = 'v44 · 02/12/2026'; // cambiarla en cada entrega para saber qué versión está publicada
 const MSG_FALTA_COL_BUTACA = 'Falta crear la columna "ocupa_butaca" en la tabla docentes (Supabase). Ejecutá el SQL que te pasaron y volvé a intentar.';
 const esErrorColumnaButaca = (err) => /ocupa_butaca/i.test(err?.message || '') || err?.code === 'PGRST204' || err?.code === '42703';
 const aNumeroONulo = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
@@ -216,6 +216,9 @@ const plazasFamiliaresDe = (egr, { config, invitados, solicitudes }) => {
 
 // ---------- Historial de cambios (se muestra con el botón "📋 Novedades"). Agregar arriba en cada entrega. ----------
 const NOVEDADES = [
+  { v: 'v44', fecha: '02/12/2026', items: [
+    'Puerta: al escanear el QR de un grupo familiar con 2 o más integrantes pendientes, aparece la lista con casillas (todas tildadas). Se destilda a quien todavía no llegó y se toca "Registrar". Cuando llega, se escanea el mismo QR y entra solo esa persona. Si queda uno solo pendiente, se registra directo.',
+    'Resumen Papel: al imprimir, cada curso empieza en hoja nueva y entra en 2 hojas (letra y renglones más compactos solo en la impresión).'] },
   { v: 'v43', fecha: '30/11/2026', items: [
     'Portal: un egresado con la carga habilitada por la escuela (🔓 Habilitar carga) ahora también puede pedir butacas extra hasta su fecha límite, con las mismas reglas de siempre (una sola vez, primero sus invitados, celular y motivo). Para el resto, con la carga cerrada, sigue el candado.'] },
   { v: 'v42', fecha: '27/11/2026', items: [
@@ -2561,6 +2564,15 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
   const configRef = useRef(config);
   useEffect(() => { configRef.current = config; });
   const ultimoEscaneoRef = useRef({ code: '', t: 0 });
+  // v44: elegir quiénes del grupo familiar entran
+  const [seleccionGrupo, setSeleccionGrupo] = useState(null);
+  const seleccionRef = useRef(false);
+  const avisoSeleccionRef = useRef(0);
+  useEffect(() => {
+    if (!seleccionGrupo) return;
+    const t = setTimeout(() => { try { document.querySelector('[data-seleccion-grupo]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} }, 50);
+    return () => clearTimeout(t);
+  }, [!!seleccionGrupo]);
   const procesandoRef = useRef(false);
 
   // Registra el ingreso en la base de forma atómica: solo si todavía no figuraba como presente.
@@ -2690,6 +2702,64 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
     }
   };
 
+  // v44: registra a los integrantes elegidos del grupo familiar y muestra el resultado
+  const registrarGrupoFamiliar = async ({ f, grupales, acceso, nombreGrupo }, idsElegidos, setRes, avisar) => {
+    const nuevos = [];
+    for (const g of grupales) {
+      if (g.asistio || !idsElegidos.includes(g.id)) continue;
+      const okG = await marcarIngreso('invitados', g.id, { hora_ingreso: new Date().toISOString() });
+      if (okG) nuevos.push(g.id);
+    }
+    recargarRef.current();
+    const quedan = grupales.filter((g) => !g.asistio && !nuevos.includes(g.id));
+    const lista = grupales.map((g) => ({ nombre: g.nombre_completo, movilidad: g.movilidad_reducida === true, nuevo: nuevos.includes(g.id), pendiente: !g.asistio && !nuevos.includes(g.id) }));
+    const conMovilidad = grupales.filter((g) => g.movilidad_reducida === true).length;
+    const ubicMov = conMovilidad > 0 ? ubicacionPara({ tipo: 'invitado', egr: f, movilidad: true }, configRef.current) : '';
+    const ubicGrupo = ubicacionPara({ tipo: 'invitado', egr: f }, configRef.current);
+    const acc = acceso ? { ...acceso, ubicacion: [ubicGrupo, ubicMov && ubicMov !== ubicGrupo ? `♿ ${ubicMov}` : ''].filter(Boolean).join(' · ') } : acceso;
+    if (nuevos.length > 0) {
+      const parcial = nuevos.length < grupales.length;
+      const textoQuedan = quedan.length ? ` · Falta(n) llegar: ${quedan.map((g) => g.nombre_completo).join(', ')} (entran con el mismo QR)` : '';
+      setRes({ tipo: parcial ? 'warning' : 'success', titulo: parcial ? `✓ INGRESAN ${nuevos.length} DE ${grupales.length}` : `✓ INGRESO GRUPO FAMILIAR (${nuevos.length})`, nombre: nombreGrupo, detalle: `${textoCurso(f)}${textoQuedan}`, acceso: acc, lista, movilidad: conMovilidad > 0 });
+      avisar(`✓ INGRESO PERMITIDO: ${nombreGrupo} (${nuevos.length} persona/s)`, parcial ? 'warning' : undefined);
+      logPuerta('INGRESO_GRUPAL', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}): ${grupales.filter((g) => nuevos.includes(g.id)).map((g) => g.nombre_completo).join(', ')}${quedan.length ? ` · todavía no llegaron: ${quedan.map((g) => g.nombre_completo).join(', ')}` : ''}`, { tipo: 'grupo', curso: f.division, personas: nuevos.length });
+    } else {
+      setRes({ tipo: 'error', titulo: '¡ALERTA DUPLICADO! EL GRUPO YA INGRESÓ', nombre: nombreGrupo, detalle: `Los ${grupales.length} integrantes ya figuraban como presentes.`, acceso: acc, lista });
+      avisar(`⚠️ ¡ALERTA DUPLICADO! ${nombreGrupo} ya ingresó.`, 'error');
+      logPuerta('DUPLICADO', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}) ya había ingresado`, { tipo: 'grupo', curso: f.division });
+    }
+  };
+  const resultadoConAvisos = (r) => {
+    if (!r) { setResultadoIngresoBase(r); return; }
+    let res = r;
+    if (offlineRef.current && r.tipo !== 'error') res = { ...res, titulo: `${res.titulo} · SIN CONEXIÓN`, detalle: `📵 Guardado en este celular: se sube solo cuando vuelva internet. ${res.detalle || ''}` };
+    if (otroPuestoRef.current) res = { ...res, detalle: `${res.detalle || ''} · ⚠️ Corresponde al puesto: ${otroPuestoRef.current}` };
+    setResultadoIngresoBase(res);
+  };
+  const confirmarSeleccionGrupo = async () => {
+    const sel = seleccionGrupo;
+    if (!sel || procesandoRef.current || sel.marcados.length === 0) return;
+    procesandoRef.current = true;
+    metodoRef.current = sel.metodo || 'CAMARA';
+    offlineRef.current = false; otroPuestoRef.current = sel.otroPuesto || '';
+    try {
+      await registrarGrupoFamiliar(sel, sel.marcados, resultadoConAvisos, (m, t) => notifyRef.current(m, t));
+    } catch (err) {
+      console.error(err);
+      resultadoConAvisos({ tipo: 'error', titulo: '❌ ERROR AL REGISTRAR', nombre: sel.nombreGrupo, detalle: 'NO se registró el ingreso (' + (err.message || 'error de conexión') + '). Reintente o use la búsqueda manual.' });
+      notifyRef.current('❌ No se pudo registrar el ingreso: ' + (err.message || 'error de conexión'), 'error');
+      logPuerta('ERROR', `No se registró el ingreso del grupo de ${sel.f.nombre_completo}: ${err.message || 'error de conexión'}`);
+    } finally {
+      procesandoRef.current = false;
+      seleccionRef.current = false;
+      setSeleccionGrupo(null);
+    }
+  };
+  const cancelarSeleccionGrupo = () => {
+    seleccionRef.current = false;
+    setSeleccionGrupo(null);
+  };
+
   const validarCodigoEntrada = async (codigoRaw, origen = 'CAMARA') => {
     const raw = String(codigoRaw || '').trim();
     if (!raw) return;
@@ -2699,6 +2769,10 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
     const ahora = Date.now();
     if (ultimoEscaneoRef.current.code === raw && ahora - ultimoEscaneoRef.current.t < 4000) return;
     ultimoEscaneoRef.current = { code: raw, t: ahora };
+    if (seleccionRef.current) {
+      if (ahora - avisoSeleccionRef.current > 3000) { avisoSeleccionRef.current = ahora; notifyRef.current('👨‍👩‍👧 Primero terminá con el grupo: tocá "Registrar" o "Cancelar".', 'warning'); }
+      return;
+    }
     procesandoRef.current = true;
     metodoRef.current = origen;
     offlineRef.current = false; otroPuestoRef.current = '';
@@ -2786,28 +2860,14 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
           logPuerta('NO_ENCONTRADO', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}) sin integrantes`, { tipo: 'grupo', curso: f.division });
           return;
         }
-        const nuevos = [];
-        for (const g of grupales) {
-          if (g.asistio) continue;
-          const okG = await marcarIngreso('invitados', g.id, { hora_ingreso: new Date().toISOString() });
-          if (okG) nuevos.push(g.id);
+        const pendientes = grupales.filter((g) => !g.asistio);
+        if (pendientes.length >= 2) {
+          seleccionRef.current = true;
+          setResultadoIngreso(null);
+          setSeleccionGrupo({ f, grupales, acceso, nombreGrupo, marcados: pendientes.map((g) => g.id), otroPuesto: otroPuestoRef.current, metodo: origen });
+          return;
         }
-        recargarRef.current();
-        const lista = grupales.map((g) => ({ nombre: g.nombre_completo, movilidad: g.movilidad_reducida === true, nuevo: nuevos.includes(g.id) }));
-        const conMovilidad = grupales.filter((g) => g.movilidad_reducida === true).length;
-        const ubicMov = conMovilidad > 0 ? ubicacionPara({ tipo: 'invitado', egr: f, movilidad: true }, configRef.current) : '';
-        const ubicGrupo = ubicacionPara({ tipo: 'invitado', egr: f }, configRef.current);
-        acceso.ubicacion = [ubicGrupo, ubicMov && ubicMov !== ubicGrupo ? `♿ ${ubicMov}` : ''].filter(Boolean).join(' · ');
-        if (nuevos.length > 0) {
-          const faltaban = nuevos.length < grupales.length;
-          setResultadoIngreso({ tipo: faltaban ? 'warning' : 'success', titulo: faltaban ? `✓ INGRESAN ${nuevos.length} DE ${grupales.length} (los demás ya habían ingresado)` : `✓ INGRESO GRUPO FAMILIAR (${nuevos.length})`, nombre: nombreGrupo, detalle: textoCurso(f), acceso, lista, movilidad: conMovilidad > 0 });
-          avisar(`✓ INGRESO PERMITIDO: ${nombreGrupo} (${nuevos.length} persona/s)`, faltaban ? 'warning' : undefined);
-          logPuerta('INGRESO_GRUPAL', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}): ${grupales.filter((g) => nuevos.includes(g.id)).map((g) => g.nombre_completo).join(', ')}`, { tipo: 'grupo', curso: f.division, personas: nuevos.length });
-        } else {
-          setResultadoIngreso({ tipo: 'error', titulo: '¡ALERTA DUPLICADO! EL GRUPO YA INGRESÓ', nombre: nombreGrupo, detalle: `Los ${grupales.length} integrantes ya figuraban como presentes.`, acceso, lista });
-          avisar(`⚠️ ¡ALERTA DUPLICADO! ${nombreGrupo} ya ingresó.`, 'error');
-          logPuerta('DUPLICADO', `grupo de ${f.nombre_completo} (DNI ${f.dni || 'S/D'}) ya había ingresado`, { tipo: 'grupo', curso: f.division });
-        }
+        await registrarGrupoFamiliar({ f, grupales, acceso, nombreGrupo }, pendientes.map((g) => g.id), setResultadoIngreso, avisar);
         return;
       }
 
@@ -2995,6 +3055,33 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
           {escaneandoCamara ? <><CameraOff className="w-8 h-8" /> Apagar Cámara</> : <><Camera className="w-8 h-8" /> 📷 ESCANEAR CÓDIGO QR</>}
         </button>
 
+        {seleccionGrupo && (
+          <div className="p-4 sm:p-5 rounded-2xl border-4 border-indigo-500 bg-indigo-50 text-indigo-950 text-left space-y-3 shadow-2xl" data-seleccion-grupo>
+            <p className="font-extrabold text-sm uppercase tracking-wider">👨‍👩‍👧 {seleccionGrupo.nombreGrupo}</p>
+            <p className="font-black text-xl leading-tight">¿Quiénes están entrando ahora?</p>
+            {seleccionGrupo.acceso && (
+              <p className="px-3 py-2 rounded-xl text-white text-sm font-black text-center" style={{ backgroundColor: seleccionGrupo.acceso.color }}>📍 {seleccionGrupo.acceso.texto}</p>
+            )}
+            <div className="space-y-2">
+              {seleccionGrupo.grupales.map((g) => g.asistio ? (
+                <div key={g.id} className="flex items-center gap-3 rounded-xl border-2 border-slate-200 bg-white/60 p-3 text-base font-bold text-slate-400">✓ {g.nombre_completo}{g.movilidad_reducida ? ' ♿' : ''} (ya ingresó)</div>
+              ) : (
+                <label key={g.id} className={`flex items-center gap-3 rounded-xl border-2 p-3 text-lg font-bold cursor-pointer ${seleccionGrupo.marcados.includes(g.id) ? 'bg-white border-emerald-500' : 'bg-slate-100 border-slate-300 text-slate-500 line-through'}`}>
+                  <input type="checkbox" className="w-7 h-7 accent-emerald-600" checked={seleccionGrupo.marcados.includes(g.id)}
+                    onChange={() => setSeleccionGrupo((s) => s && ({ ...s, marcados: s.marcados.includes(g.id) ? s.marcados.filter((x) => x !== g.id) : [...s.marcados, g.id] }))} />
+                  <span>{g.nombre_completo}{g.movilidad_reducida ? ' ♿' : ''}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button onClick={confirmarSeleccionGrupo} disabled={seleccionGrupo.marcados.length === 0}
+                className="flex-1 py-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-black text-lg">✓ REGISTRAR {seleccionGrupo.marcados.length}</button>
+              <button onClick={cancelarSeleccionGrupo} className="px-4 py-4 rounded-xl bg-white border-2 border-slate-300 text-slate-700 font-bold">Cancelar</button>
+            </div>
+            <p className="text-xs font-semibold">Destildá a quien todavía no llegó. Cuando llegue, escaneá el mismo QR del grupo y entra solo esa persona.</p>
+          </div>
+        )}
+
         {resultadoIngreso && (
           <div className={`p-4 sm:p-5 rounded-2xl border-4 text-left space-y-2 shadow-2xl transition-all ${
             resultadoIngreso.tipo === 'success' ? 'bg-emerald-50 border-emerald-500 text-emerald-900' :
@@ -3018,7 +3105,7 @@ function ModuloPuerta({ config, egresados: egrProp, invitados: invProp, docentes
             {resultadoIngreso.lista && (
               <ul className="text-sm space-y-0.5 bg-white/70 rounded-lg p-2">
                 {resultadoIngreso.lista.map((p, i) => (
-                  <li key={i} className={`font-semibold ${p.nuevo === false ? 'opacity-50' : ''}`}>• {p.nombre}{p.movilidad ? ' ♿' : ''}{p.nuevo === false ? ' (ya había ingresado)' : ''}</li>
+                  <li key={i} className={`font-semibold ${p.nuevo === false ? 'opacity-50' : ''}`}>• {p.nombre}{p.movilidad ? ' ♿' : ''}{p.pendiente ? ' (todavía no llegó)' : p.nuevo === false ? ' (ya había ingresado)' : ''}</li>
                 ))}
               </ul>
             )}
@@ -6331,7 +6418,22 @@ function ReporteResumenPapel({ egresados, invitados, docentes, especiales, confi
   ];
 
   return (
-    <div className="max-w-4xl mx-auto bg-white p-4 sm:p-8 rounded-2xl shadow-sm border space-y-8 print:shadow-none print:border-none print:p-0 print:m-0">
+    <div className="resumen-papel max-w-4xl mx-auto bg-white p-4 sm:p-8 rounded-2xl shadow-sm border space-y-8 print:shadow-none print:border-none print:p-0 print:m-0">
+      {/* Impresión compacta: cada curso empieza en hoja nueva y entra en 2 hojas */}
+      <style>{`@media print {
+        @page { size: A4; margin: 9mm 9mm 10mm; }
+        .resumen-papel { font-size: 10.5px; }
+        .resumen-papel > * + * { margin-top: 8px !important; }
+        .resumen-papel table { font-size: 10.5px; line-height: 1.2; }
+        .resumen-papel th, .resumen-papel td { padding: 2px 5px !important; }
+        .resumen-papel .curso-cab { padding: 4px 8px !important; border-radius: 6px !important; }
+        .resumen-papel .curso-cab h3 { font-size: 14px !important; }
+        .resumen-papel .curso-cab p { font-size: 11px !important; }
+        .resumen-papel .curso-papel > * + * { margin-top: 4px !important; }
+        .resumen-papel thead { display: table-header-group; }
+        .resumen-papel .col-firma { width: 22mm; }
+        .resumen-papel .fila-egr td { background: #eef0f3 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      }`}</style>
       <div className="flex flex-wrap justify-between items-center gap-3 border-b pb-4 print:pb-2">
         <div className="flex items-center gap-3">
           {escudoDe(config) && <img src={escudoDe(config)} alt="Escudo" className="w-12 h-12 object-contain" />}
@@ -6399,8 +6501,8 @@ function ReporteResumenPapel({ egresados, invitados, docentes, especiales, confi
         const invCurso = invitados.filter((i) => delCurso.some((e) => e.id === i.egresado_id));
         const ej = delCurso[0];
         return (
-          <div key={curso || 'sin'} className="space-y-3" style={verTodo || nCurso > 0 ? { breakBefore: 'page', pageBreakBefore: 'always' } : undefined}>
-            <div className="border-2 rounded-xl p-3" style={{ borderColor: colorFamiliaDe(ej) }}>
+          <div key={curso || 'sin'} className="space-y-3 curso-papel" style={verTodo || nCurso > 0 ? { breakBefore: 'page', pageBreakBefore: 'always' } : undefined}>
+            <div className="curso-cab border-2 rounded-xl p-3" style={{ borderColor: colorFamiliaDe(ej) }}>
               <h3 className="font-extrabold text-base" style={{ color: colorFamiliaDe(ej) }}>{verTodo ? `1.${nCurso + 1} · ` : ''}{curso || 'Sin curso cargado'}{ej && etiquetaOrientacion(ej) ? ` · ${etiquetaOrientacion(ej)}` : ''}</h3>
               <p className="text-xs text-slate-700"><b>{delCurso.length}</b> egresados ({delCurso.filter((e) => e.activo === false).length} no asisten) · <b>{invCurso.length}</b> invitados cargados ({invCurso.filter(esGrupal).length} en grupo, {invCurso.filter((i) => !esGrupal(i)).length} individuales{invCurso.some(tieneMovilidad) ? `, ${invCurso.filter(tieneMovilidad).length} con movilidad reducida` : ''})</p>
               <p className="text-xs text-slate-700">Egresados: {ACCESO_TEXTO.egresados.toLowerCase()} · Familias: {accesoFamiliaDe(ej).toLowerCase()}</p>
@@ -6414,7 +6516,7 @@ function ReporteResumenPapel({ egresados, invitados, docentes, especiales, confi
                     <th className="p-2 border">DNI Invitado</th>
                     <th className="p-2 border text-center">Modalidad</th>
                     <th className="p-2 border text-center">Mov. reducida</th>
-                    <th className="p-2 border text-center">Firma Ingreso</th>
+                    <th className="p-2 border text-center col-firma">Firma Ingreso</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -6422,7 +6524,7 @@ function ReporteResumenPapel({ egresados, invitados, docentes, especiales, confi
                     const misInv = invitados.filter(i => i.egresado_id === egr.id);
                     return (
                       <React.Fragment key={egr.id}>
-                        <tr className="bg-slate-50 font-bold" style={{ breakInside: 'avoid' }}>
+                        <tr className="bg-slate-50 font-bold fila-egr" style={{ breakInside: 'avoid', breakAfter: 'avoid' }}>
                           <td className="p-2 border align-top" colSpan={6}>
                             🎓 {egr.nombre_completo} (DNI: {egr.dni}) · Cel: {egr.celular || 'S/N'}
                             {egr.activo === false ? ' · NO ASISTE' : ''}
@@ -6439,7 +6541,7 @@ function ReporteResumenPapel({ egresados, invitados, docentes, especiales, confi
                               <td className="p-2 border font-mono">{inv.dni}</td>
                               <td className="p-2 border text-center"><span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">{esGrupal(inv) ? 'En grupo' : 'Individual'}</span></td>
                               <td className="p-2 border text-center font-bold">{tieneMovilidad(inv) ? '♿ SÍ' : ''}</td>
-                              <td className="p-2 border text-center w-28">______</td>
+                              <td className="p-2 border text-center w-28 col-firma">______</td>
                             </tr>
                           ))
                         )}
