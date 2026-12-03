@@ -69,7 +69,7 @@ const fechaHoraAR = (v) => { if (!v) return ''; const d = new Date(v); return is
 const CAPACIDAD_MAXIMA = 525;
 const CAPACIDAD_DEFINITIVA = 525; // número definitivo de butacas (decisión del 19/11/2026)
 const CUPO_BASE_DEFECTO = 4;
-const VERSION_APP = 'v44 · 02/12/2026'; // cambiarla en cada entrega para saber qué versión está publicada
+const VERSION_APP = 'v45 · 03/12/2026'; // cambiarla en cada entrega para saber qué versión está publicada
 const MSG_FALTA_COL_BUTACA = 'Falta crear la columna "ocupa_butaca" en la tabla docentes (Supabase). Ejecutá el SQL que te pasaron y volvé a intentar.';
 const esErrorColumnaButaca = (err) => /ocupa_butaca/i.test(err?.message || '') || err?.code === 'PGRST204' || err?.code === '42703';
 const aNumeroONulo = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
@@ -216,6 +216,8 @@ const plazasFamiliaresDe = (egr, { config, invitados, solicitudes }) => {
 
 // ---------- Historial de cambios (se muestra con el botón "📋 Novedades"). Agregar arriba en cada entrega. ----------
 const NOVEDADES = [
+  { v: 'v45', fecha: '03/12/2026', items: [
+    'Resumen Papel: en las listas por curso se sacó la columna "Mov. reducida" (esas familias ya figuran aparte, con los VIP, y en la fila del egresado se avisa que entran por abajo). El texto "Cupo #" ahora sale en negro.'] },
   { v: 'v44', fecha: '02/12/2026', items: [
     'Puerta: al escanear el QR de un grupo familiar con 2 o más integrantes pendientes, aparece la lista con casillas (todas tildadas). Se destilda a quien todavía no llegó y se toca "Registrar". Cuando llega, se escanea el mismo QR y entra solo esa persona. Si queda uno solo pendiente, se registra directo.',
     'Resumen Papel: al imprimir, cada curso empieza en hoja nueva y entra en 2 hojas (letra y renglones más compactos solo en la impresión).'] },
@@ -6515,7 +6517,6 @@ function ReporteResumenPapel({ egresados, invitados, docentes, especiales, confi
                     <th className="p-2 border">Invitado / Familiar</th>
                     <th className="p-2 border">DNI Invitado</th>
                     <th className="p-2 border text-center">Modalidad</th>
-                    <th className="p-2 border text-center">Mov. reducida</th>
                     <th className="p-2 border text-center col-firma">Firma Ingreso</th>
                   </tr>
                 </thead>
@@ -6525,22 +6526,21 @@ function ReporteResumenPapel({ egresados, invitados, docentes, especiales, confi
                     return (
                       <React.Fragment key={egr.id}>
                         <tr className="bg-slate-50 font-bold fila-egr" style={{ breakInside: 'avoid', breakAfter: 'avoid' }}>
-                          <td className="p-2 border align-top" colSpan={6}>
+                          <td className="p-2 border align-top" colSpan={5}>
                             🎓 {egr.nombre_completo} (DNI: {egr.dni}) · Cel: {egr.celular || 'S/N'}
                             {egr.activo === false ? ' · NO ASISTE' : ''}
                             {familiaConMovilidad(egr) && egr.activo !== false ? ' · ♿ SU FAMILIA ENTRA POR ABAJO (puesto Docentes y VIP)' : ''}
                           </td>
                         </tr>
                         {misInv.length === 0 ? (
-                          <tr><td className="p-2 border text-slate-400 italic" colSpan={6}>Sin invitados cargados</td></tr>
+                          <tr><td className="p-2 border text-slate-600 italic" colSpan={5}>Sin invitados cargados</td></tr>
                         ) : (
                           misInv.map((inv, idx) => (
                             <tr key={inv.id} className="hover:bg-slate-50/50" style={{ breakInside: 'avoid' }}>
-                              <td className="p-2 border text-slate-400 pl-6">↳ Cupo #{idx + 1}</td>
+                              <td className="p-2 border text-slate-900 font-semibold pl-6">↳ Cupo #{idx + 1}</td>
                               <td className="p-2 border font-medium">{inv.nombre_completo}</td>
                               <td className="p-2 border font-mono">{inv.dni}</td>
                               <td className="p-2 border text-center"><span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">{esGrupal(inv) ? 'En grupo' : 'Individual'}</span></td>
-                              <td className="p-2 border text-center font-bold">{tieneMovilidad(inv) ? '♿ SÍ' : ''}</td>
                               <td className="p-2 border text-center w-28 col-firma">______</td>
                             </tr>
                           ))
